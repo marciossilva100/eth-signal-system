@@ -12,6 +12,10 @@ return [
 
     // ---------- JSON feed (endpoint/eth-sinais.php) ----------
     'api_key' => 'YOUR_API_KEY',                           // sent by clients in the X-Api-Key header
+    // Extra keys for other people: they get a reduced feed (no strategy details). Delete a line to revoke.
+    'api_keys_clientes' => [
+        // 'client1' => 'THEIR_API_KEY',
+    ],
 
     // ---------- Market data ----------
     'symbol'   => 'ETHUSDT',

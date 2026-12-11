@@ -16,9 +16,19 @@ header('Cache-Control: no-store');
 $base = '/path/to/eth-monitor';
 $cfg = require $base . '/config.php';
 
+// api_key = dono (feed completo). api_keys_clientes = ['nome' => 'chave'] (feed reduzido, sem dados da estratégia).
+header('X-Feed-Versao: 2');
+header('X-Feed-Clientes: ' . count((array) ($cfg['api_keys_clientes'] ?? [])));
 $key = (string) ($cfg['api_key'] ?? '');
 $given = (string) ($_SERVER['HTTP_X_API_KEY'] ?? '');
-if ($key === '' || !hash_equals($key, $given)) {
+$dono = $key !== '' && hash_equals($key, $given);
+$cliente = false;
+if (!$dono && $given !== '') {
+    foreach ((array) ($cfg['api_keys_clientes'] ?? []) as $k) {
+        if ((string) $k !== '' && hash_equals((string) $k, $given)) { $cliente = true; break; }
+    }
+}
+if (!$dono && !$cliente) {
     http_response_code(403);
     exit('{"error":"forbidden"}');
 }
@@ -29,7 +39,7 @@ $feed = is_file($f) ? json_decode((string) file_get_contents($f), true) : null;
 if (!is_array($feed) || !isset($feed['signals'])) $feed = ['signals' => []];
 
 // POST teste=ACIMA|ABAIXO: cria um sinal de teste só no feed (não vai para o Telegram).
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+if ($dono && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $dir = strtoupper((string) ($_POST['teste'] ?? ''));
     if (!in_array($dir, ['ACIMA', 'ABAIXO'], true)) {
         http_response_code(400);
@@ -52,5 +62,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     rename("$f.tmp", $f);
 }
 $feed['server_time'] = time();
+
+// Cliente: só o necessário para operar (sem RSI, motivo, acerto300, repetido nem sinais PAUSADO).
+if (!$dono) {
+    $campos = ['id', 'test', 'symbol', 'direction', 'price', 'candle_close', 'enter_until', 'enter_until_ts',
+               'expiry_min', 'expiry', 'estado', 'stake_percent', 'min_payout', 'created_at',
+               'result', 'exit_price', 'resolved_at'];
+    $sinais = [];
+    foreach ($feed['signals'] as $s) {
+        if (!is_array($s) || ($s['estado'] ?? '') === 'PAUSADO') continue;
+        $sinais[] = array_intersect_key($s, array_flip($campos));
+    }
+    $e = is_array($feed['estrategia'] ?? null) ? $feed['estrategia'] : [];
+    $feed = ['signals' => $sinais, 'updated_at' => $feed['updated_at'] ?? null, 'server_time' => $feed['server_time'],
+             'estrategia' => array_intersect_key($e, array_flip(['percentual_agora']))];
+}
 
 echo json_encode($feed, JSON_UNESCAPED_UNICODE);

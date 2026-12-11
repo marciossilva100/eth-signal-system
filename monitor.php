@@ -229,7 +229,7 @@ function novoSinal(array &$st, array $s, array $candle, int $closeTime, int $now
                 ? "🟡 <b>MODO CAUTELOSO (acerto300 = $a300txt)</b>: só sinais extremos (RSI > " . numTxt($p['cauteloso_rsi_alto'])
                   . ' / < ' . numTxt($p['cauteloso_rsi_baixo']) . '), entrada ' . numTxt($p['cauteloso_entrada']) . '%'
                 : "▶️ <b>VOLTOU AO NORMAL (acerto300 = $a300txt)</b>";
-            tg($msg, false, true);
+            tg($msg, false, false);
             logMsg('INFO', strip_tags(str_replace("\n", ' | ', $msg)));
         }
         estadoSave(array_merge($info, ['estado' => $interno, 'acerto300' => $a300 === null ? null : round($a300, 2), 'percentual' => $pctEntrada,
@@ -247,7 +247,7 @@ function novoSinal(array &$st, array $s, array $candle, int $closeTime, int $now
         logMsg('INFO', 'Sinal perdido por atraso (' . round(($nowMs - $closeTime) / 1000) . ' s) na vela das ' . hm($closeTime));
         if (!empty($cfg['notify_missed']) && $estado !== 'PAUSADO' && $nowMs - $closeTime < 10 * 60000) {
             tg('⏱ Sinal ' . $s['dir'] . ' da vela das ' . hm($closeTime) . ' perdido: o servidor checou com '
-                . round(($nowMs - $closeTime) / 1000) . ' s de atraso. <b>Não entre.</b>', false, true);
+                . round(($nowMs - $closeTime) / 1000) . ' s de atraso. <b>Não entre.</b>', false, false);
         }
     } elseif ($estado === 'PAUSADO') {
         feedAdd(feedSinal($s, $g, $candle, $closeTime, $nowMs, $extra));
@@ -626,7 +626,7 @@ function maybePreAlert(array &$st, array $closed, int $i, int $closeTime, int $n
         . 'O ETH vem ' . ($up ? 'subindo' : 'caindo') . ' forte. Se a próxima vela (fecha às ' . hm($next) . ') fechar '
         . ($up ? 'subindo' : 'caindo') . ", pode sair sinal.\n"
         . 'Deixe a corretora aberta no Ethereum. Se não sair sinal às ' . hm($next) . ', ignore este aviso.';
-    tg($msg, false, true);
+    tg($msg, false, false);
     logMsg('INFO', "Pré-aviso $dir para " . hm($next) . ' (falta ' . fmt($need, 2) . ' · vela média ' . fmt($body, 2) . ')');
 }
 
@@ -657,7 +657,7 @@ function maybeSessionEndWarning(array &$st, int $nowMs): void
         }
         $falta = max(1, (int) round(($fim - $now) / 60));
         tg("⏳ <b>Faltam $falta minutos para pausar os sinais (faixa {$a}–{$b})</b>\n"
-            . 'Os sinais voltam às <b>' . date('H:i', $volta) . "</b>. Operações abertas seguem até o vencimento.", false, true);
+            . 'Os sinais voltam às <b>' . date('H:i', $volta) . "</b>. Operações abertas seguem até o vencimento.", false, false);
         $st['session_warned'][$i] = $chave;
         logMsg('INFO', "Aviso de fim da faixa {$a}–{$b} enviado.");
     }
@@ -745,11 +745,18 @@ function emitSignal(array &$st, array $g, array $candle, int $closeTime, int $no
         . '⚠️ Só entre com payout de <b>' . fmt((float) $cfg['payout_percent'], 0) . '% ou mais</b>'
         . ($extra['repetido'] ? "\n🔁 Sinal repetido: a vela anterior também deu sinal nesta direção. É uma operação nova." : '')
         . ($cauteloso ? "\n🟡 Modo cauteloso: sinal extremo (RSI " . fmt((float) $g['rsi'], 1) . '), entrada reduzida.' : '');
-    tg($msg, false, true);
-
-    // 2ª mensagem: detalhes, sem notificação sonora.
     $info = '<i>Detalhes: vela das ' . hm($closeTime) . " · RSI(7) $rsiTxt · $reasons</i>";
-    tg($info, true, true);
+
+    // Canal: só o sinal, horário e preço.
+    $canal = "$arrow <b>{$g['dir']} — ETH</b>\n\n"
+        . '🕐 Horário: <b>' . hm($closeTime) . "</b>\n"
+        . '⏰ Entre até <b>' . hms($closeTime + (int) ($cfg['max_delay_seconds'] ?? 60) * 1000) . "</b>\n"
+        . '📍 Preço: <b>' . fmt($candle['c'], 2) . "</b>\n"
+        . '💰 Valor: <b>' . numTxt($pctEntrada) . "% da banca</b>\n"
+        . '⚠️ Só entre com payout de <b>' . fmt((float) $cfg['payout_percent'], 0) . '% ou mais</b>';
+    tg($canal, false, true);
+    // Conversa privada: versão completa, sem som.
+    tg($msg . "\n\n" . $info, true, false);
 
     // Feed para o cliente Python (lido por endpoint/eth-sinais.php).
     feedAdd(feedSinal(['t' => $candle['t']], $g, $candle, $closeTime, $nowMs, $extra));
@@ -768,8 +775,9 @@ function resolveSignals(array &$st, array $closed, int $nowMs): void
         if (isset($byClose[$s['expiry']]) && !isset($byClose[$s['expiry'] - TF_MS])) {
             logMsg('AVISO', "Sinal {$s['id']} descartado: faltou vela até a saída (parada da Binance); não conta no placar.");
             feedUpdate($s['id'], ['result' => 'DESCARTADO', 'resolved_at' => date('c', intdiv($nowMs, 1000))]);
+            tg("⚠️ Sinal {$s['dir']} das " . hm($s['close_time']) . ' <b>sem resultado</b>: faltou preço da Binance no vencimento.', true, true);
             tg("⚠️ Sinal {$s['dir']} das " . hm($s['close_time']) . ' <b>descartado</b>: faltou vela da Binance até o vencimento. '
-                . 'Não conta no placar nem no acerto300.', true, true);
+                . 'Não conta no placar nem no acerto300.', true, false);
             continue;
         }
         if (!isset($byClose[$s['expiry']])) {
@@ -820,11 +828,17 @@ function resolveSignals(array &$st, array $closed, int $nowMs): void
             . ' (' . ($exit >= $s['entry'] ? '+' : '−') . fmt(abs($exit - $s['entry']), 2) . ")\n"
             . 'Hoje: ' . $st['day']['wins'] . '/' . $st['day']['ops'] . ' (' . pct($st['day']['wins'], $st['day']['ops']) . ")\n"
             . estadoTexto();
-        tg($msg, false, true);
+        // Canal: só resultado, horário e preços.
+        $canal = ($win ? '✅' : '❌') . " <b>{$s['result']}</b> — ETH {$s['dir']}\n"
+            . '🕐 ' . hm($s['close_time']) . ' → ' . hm($s['expiry']) . "\n"
+            . '📍 Entrada: ' . fmt($s['entry'], 2) . ' · Fechamento: ' . fmt($exit, 2)
+            . ' (' . ($exit >= $s['entry'] ? '+' : '−') . fmt(abs($exit - $s['entry']), 2) . ')';
+        tg($canal, false, true);
+        tg($msg, true, false);  // conversa privada: completo, sem som
         logMsg('RESULT', strip_tags(str_replace("\n", ' | ', $msg)));
 
         $every = (int) ($cfg['score_every'] ?? 10);
-        if ($every > 0 && $st['total']['ops'] % $every === 0) tg(scoreText($st), false, true);
+        if ($every > 0 && $st['total']['ops'] % $every === 0) tg(scoreText($st), true, false);
 
         checkLimits($st, $nowMs);
     }
@@ -839,7 +853,7 @@ function checkLimits(array &$st, int $nowMs): void
     if ($max > 0 && $st['consec_losses'] >= $max && ($st['pause_until'] ?? 0) <= $nowMs) {
         $st['pause_until'] = $nowMs + (int) $cfg['pause_minutes'] * 60000;
         $st['consec_losses'] = 0;
-        tg("⏸ <b>$max perdas seguidas.</b> Pausa até " . hm($st['pause_until']) . '. Sinais nesse período não serão enviados.', false, true);
+        tg("⏸ <b>$max perdas seguidas.</b> Pausa até " . hm($st['pause_until']) . '. Sinais nesse período não serão enviados.', false, false);
     }
     if (!empty($day['stopped'])) return;
     $chg = ($st['balance'] - $day['start_balance']) / max($day['start_balance'], 1) * 100;
@@ -853,8 +867,8 @@ function checkLimits(array &$st, int $nowMs): void
         $day['stop_reason'] = 'ganho de ' . fmt($chg, 1) . '%';
     }
     if (!empty($day['stopped'])) {
-        tg('🛑 <b>Fim do dia: ' . $day['stop_reason'] . "</b> sobre o saldo inicial do dia. Sem novos sinais até amanhã.\n\n" . dayReportText($st), false, true);
-        sendDayTrades($st, true);
+        tg('🛑 <b>Fim do dia: ' . $day['stop_reason'] . "</b> sobre o saldo inicial do dia. Sem novos sinais até amanhã.\n\n" . dayReportText($st), false, false);
+        sendDayTrades($st, false);
         $day['report_sent'] = true;
     }
 }
@@ -866,8 +880,8 @@ function rolloverDay(array &$st, int $nowMs): void
     $today = date('Y-m-d', intdiv($nowMs, 1000));
     if (($st['day']['date'] ?? null) === $today) return;
     if (empty($GLOBALS['CFG']['trading_hours']) && !empty($st['day']['date']) && empty($st['day']['report_sent']) && ($st['day']['ops'] ?? 0) > 0) {
-        tg("📊 <b>Relatório de {$st['day']['date']}</b>\n" . dayReportText($st), false, true);
-        sendDayTrades($st, true);
+        tg("📊 <b>Relatório de {$st['day']['date']}</b>\n" . dayReportText($st), false, false);
+        sendDayTrades($st, false);
     }
     $st['day'] = [
         'date' => $today, 'start_balance' => $st['balance'], 'ops' => 0, 'wins' => 0,
@@ -887,8 +901,8 @@ function maybeDailyReport(array &$st, int $nowMs): void
     $t = $cfg['daily_report_time'] ?? null;
     if (!$t || !empty($st['day']['report_sent'])) return;
     if (date('H:i', intdiv($nowMs, 1000)) < $t) return;
-    tg("🔔 <b>Relatório diário</b> — " . date('d/m', intdiv($nowMs, 1000)) . "\n" . dayReportText($st), false, true);
-    sendDayTrades($st, true);
+    tg("🔔 <b>Relatório diário</b> — " . date('d/m', intdiv($nowMs, 1000)) . "\n" . dayReportText($st), false, false);
+    sendDayTrades($st, false);
     $st['day']['report_sent'] = true;
 }
 
@@ -931,11 +945,11 @@ function maybeSessionReports(array &$st, int $nowMs): void
                 . 'Acerto da faixa: ' . pct($wins, $ops) : 'Nenhuma operação nesta faixa.')
             . "
 
-" . scoreText($st, false), false, true);
+" . scoreText($st, false), false, false);
         if ($trades) {
             $tmp = $st;
             $tmp['day']['trades'] = $trades;
-            sendDayTrades($tmp, true);
+            sendDayTrades($tmp, false);
         }
         $st['session_reported'][$i] = $chave;
         logMsg('INFO', "Relatório da faixa $titulo enviado ($wins/$ops).");
