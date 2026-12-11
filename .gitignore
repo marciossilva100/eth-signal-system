@@ -1,0 +1,15 @@
+# Secrets
+config.php
+
+# Runtime data, state and logs
+data/
+*.log
+*.csv
+*.json
+*.tmp
+*.lock
+*.corrompido-*
+
+# Local test files (candle dumps)
+k.json
+velas.json
