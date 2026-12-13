@@ -13,8 +13,9 @@ Plain PHP 7.4+ with the `curl` extension — no framework, no database. Designed
 - Rolling hit rate of the last 300 expired signals with a **hysteresis state machine**
   (normal ⇄ cautious mode) that controls which signals are sent and the suggested position size.
 - 24-hour volatility filter and configurable trading-hour ranges (ranges may cross midnight).
-- Telegram broadcast to channels/groups, private commands (`/status`, `/placar`, `/relatorio`, `/pausar`, `/retomar`).
+- Telegram: full messages in the private chat; channels/groups get only a daily summary (clients post their own images). Private commands (`/status`, `/placar`, `/relatorio`, `/pausar`, `/retomar`).
 - JSON feed (`endpoint/eth-sinais.php`) protected by an `X-Api-Key` header, compared with `hash_equals`.
+- Trade lock (`endpoint/eth-trava.php`): the first client to claim a signal gets it, so two machines never trade the same signal.
 
 ## Architecture
 
@@ -22,6 +23,7 @@ Plain PHP 7.4+ with the `curl` extension — no framework, no database. Designed
 estrategia.php          Pure strategy core: RSI, signal detection, hit rate, state machine (no I/O)
 monitor.php             Cron entry point: data fetch, signal lifecycle, Telegram, state and feed files
 endpoint/eth-sinais.php Public JSON feed for clients (reads the feed file written by monitor.php)
+endpoint/eth-trava.php  Trade lock: one client per signal (flock on a small JSON file, entries kept 3 days)
 config.example.php      Configuration template (copy to config.php)
 ```
 
@@ -96,8 +98,8 @@ Cron (every minute):
 * * * * * /usr/bin/php /path/to/monitor.php >/dev/null 2>&1
 ```
 
-For the feed, place `endpoint/eth-sinais.php` in a public folder, set `$base` to the monitor directory and call
-it with the `X-Api-Key` header.
+For the feed, place `endpoint/eth-sinais.php` and `endpoint/eth-trava.php` in the same public folder, set `$base`
+to the monitor directory in both and call them with the `X-Api-Key` header.
 
 ---
 

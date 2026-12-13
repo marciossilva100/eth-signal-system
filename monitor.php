@@ -747,14 +747,7 @@ function emitSignal(array &$st, array $g, array $candle, int $closeTime, int $no
         . ($cauteloso ? "\n🟡 Modo cauteloso: sinal extremo (RSI " . fmt((float) $g['rsi'], 1) . '), entrada reduzida.' : '');
     $info = '<i>Detalhes: vela das ' . hm($closeTime) . " · RSI(7) $rsiTxt · $reasons</i>";
 
-    // Canal: só o sinal, horário e preço.
-    $canal = "$arrow <b>{$g['dir']} — ETH</b>\n\n"
-        . '🕐 Horário: <b>' . hm($closeTime) . "</b>\n"
-        . '⏰ Entre até <b>' . hms($closeTime + (int) ($cfg['max_delay_seconds'] ?? 60) * 1000) . "</b>\n"
-        . '📍 Preço: <b>' . fmt($candle['c'], 2) . "</b>\n"
-        . '💰 Valor: <b>' . numTxt($pctEntrada) . "% da banca</b>\n"
-        . '⚠️ Só entre com payout de <b>' . fmt((float) $cfg['payout_percent'], 0) . '% ou mais</b>';
-    tg($canal, false, true);
+    // Canal: não recebe texto do sinal (recebe só as imagens que o robô manda).
     // Conversa privada: versão completa, sem som.
     tg($msg . "\n\n" . $info, true, false);
 
@@ -775,7 +768,6 @@ function resolveSignals(array &$st, array $closed, int $nowMs): void
         if (isset($byClose[$s['expiry']]) && !isset($byClose[$s['expiry'] - TF_MS])) {
             logMsg('AVISO', "Sinal {$s['id']} descartado: faltou vela até a saída (parada da Binance); não conta no placar.");
             feedUpdate($s['id'], ['result' => 'DESCARTADO', 'resolved_at' => date('c', intdiv($nowMs, 1000))]);
-            tg("⚠️ Sinal {$s['dir']} das " . hm($s['close_time']) . ' <b>sem resultado</b>: faltou preço da Binance no vencimento.', true, true);
             tg("⚠️ Sinal {$s['dir']} das " . hm($s['close_time']) . ' <b>descartado</b>: faltou vela da Binance até o vencimento. '
                 . 'Não conta no placar nem no acerto300.', true, false);
             continue;
@@ -828,12 +820,7 @@ function resolveSignals(array &$st, array $closed, int $nowMs): void
             . ' (' . ($exit >= $s['entry'] ? '+' : '−') . fmt(abs($exit - $s['entry']), 2) . ")\n"
             . 'Hoje: ' . $st['day']['wins'] . '/' . $st['day']['ops'] . ' (' . pct($st['day']['wins'], $st['day']['ops']) . ")\n"
             . estadoTexto();
-        // Canal: só resultado, horário e preços.
-        $canal = ($win ? '✅' : '❌') . " <b>{$s['result']}</b> — ETH {$s['dir']}\n"
-            . '🕐 ' . hm($s['close_time']) . ' → ' . hm($s['expiry']) . "\n"
-            . '📍 Entrada: ' . fmt($s['entry'], 2) . ' · Fechamento: ' . fmt($exit, 2)
-            . ' (' . ($exit >= $s['entry'] ? '+' : '−') . fmt(abs($exit - $s['entry']), 2) . ')';
-        tg($canal, false, true);
+        // Canal: não recebe texto do resultado (recebe só as imagens que o robô manda).
         tg($msg, true, false);  // conversa privada: completo, sem som
         logMsg('RESULT', strip_tags(str_replace("\n", ' | ', $msg)));
 
@@ -903,6 +890,10 @@ function maybeDailyReport(array &$st, int $nowMs): void
     if (date('H:i', intdiv($nowMs, 1000)) < $t) return;
     tg("🔔 <b>Relatório diário</b> — " . date('d/m', intdiv($nowMs, 1000)) . "\n" . dayReportText($st), false, false);
     sendDayTrades($st, false);
+    $d = $st['day'];  // canal: só os números do dia, sem as regras da estratégia
+    tg("🔔 <b>Relatório diário</b> — " . date('d/m', intdiv($nowMs, 1000)) . "\n"
+        . 'Operações: ' . $d['ops'] . ' · Acertos: ' . $d['wins'] . ' · Erros: ' . ($d['ops'] - $d['wins']) . "\n"
+        . 'Acerto do dia: ' . pct($d['wins'], $d['ops']), false, true);
     $st['day']['report_sent'] = true;
 }
 
@@ -946,10 +937,14 @@ function maybeSessionReports(array &$st, int $nowMs): void
             . "
 
 " . scoreText($st, false), false, false);
+        // Canal: o mesmo relatório em texto, sem as regras da estratégia.
+        tg("🔔 <b>Relatório da faixa {$titulo}</b>\n"
+            . ($ops ? 'Operações: ' . $ops . ' · Acertos: ' . $wins . ' · Erros: ' . ($ops - $wins) . "\n"
+                . 'Acerto da faixa: ' . pct($wins, $ops) : 'Nenhuma operação nesta faixa.'), false, true);
         if ($trades) {
             $tmp = $st;
             $tmp['day']['trades'] = $trades;
-            sendDayTrades($tmp, false);
+            sendDayTrades($tmp, false);  // lista só no privado (grupo: só o relatório)
         }
         $st['session_reported'][$i] = $chave;
         logMsg('INFO', "Relatório da faixa $titulo enviado ($wins/$ops).");
@@ -1057,6 +1052,13 @@ function tg(string $text, bool $silent = false, bool $broadcast = false): bool
     return !empty($ok);
 }
 
+/** Telegram (parse_mode HTML) recusa "<" e "&" soltos (ex.: "x < y"); escapa tudo que não é tag/entidade. */
+function tgEscapar(string $t): string
+{
+    $t = preg_replace('/&(?!(?:amp|lt|gt|quot|#\d+);)/', '&amp;', $t);
+    return preg_replace('#<(?!/?(?:b|i|u|s|code|pre|a)(?:\s[^<>]*)?>)#', '&lt;', $t);
+}
+
 function tgSend(string $chatId, string $text, bool $silent): bool
 {
     $cfg = $GLOBALS['CFG'];
@@ -1064,6 +1066,7 @@ function tgSend(string $chatId, string $text, bool $silent): bool
         echo "---- TELEGRAM [$chatId] ----\n" . strip_tags($text) . "\n";
         return true;
     }
+    $text = tgEscapar($text);
     $url = 'https://api.telegram.org/bot' . $cfg['telegram_token'] . '/sendMessage';
     $post = [
         'chat_id' => $chatId, 'text' => $text,
