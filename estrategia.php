@@ -1,7 +1,7 @@
 <?php
 /**
  * Núcleo da estratégia ETH (funções puras, sem Telegram nem arquivos).
- * Usado pelo monitor.php (cron) e pela validação (php monitor.php --validar).
+ * Usado pelo monitor.php (cron) e pelos testes (php tests/run.php).
  *
  * Sinal (vela de 5 min ETHUSDT, RSI de Wilder; período e níveis vêm do config.php):
  *   ABAIXO = 3 velas verdes seguidas + RSI > rsi_high · ACIMA = 3 velas vermelhas seguidas + RSI < rsi_low.
